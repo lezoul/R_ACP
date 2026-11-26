@@ -1,0 +1,668 @@
+---
+title: "Atelier pratique : Analyse en composantes principales (ACP) avec R"
+subtitle: "Jeu de données decathlon (FactoMineR) : profils de performance de 41 décathloniens"
+author: "Yacine Lezoul"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    df_print: kable
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5.5
+)
+options(OutDec = ",")  # Virgule décimale (rédaction en français)
+```
+
+**Cours :** Science des données appliquées, Collège La Cité
+**Professeur :** Nacereddine Benzebouchi
+
+# Contexte et question métier
+
+Une fédération sportive dispose des performances de **41 athlètes de décathlon** dans les 10 épreuves officielles, enregistrées lors de deux compétitions de 2004 : le **Décastar** et les **Jeux olympiques d'Athènes**. Elle dispose aussi du classement final (`Rank`), du total de points (`Points`) et de la compétition disputée (`Competition`).
+
+Comparer simultanément 410 mesures exprimées dans des unités différentes (secondes, mètres) est impossible à l'œil nu. L'objectif de ce rapport est d'utiliser l'**ACP normée** comme outil d'aide à la décision pour répondre à la question générale de la direction sportive :
+
+> *Comment l'ACP peut-elle aider la fédération à mieux comprendre les profils sportifs, les relations entre les épreuves et les facteurs qui différencient les athlètes ?*
+
+Le rapport suit les six ateliers métier de l'énoncé :
+
+| Atelier | Problématique |
+|---|---|
+| 1 | Comprendre les profils de performance (exploration, ACP, choix des dimensions) |
+| 2 | Identifier les profils sportifs similaires (individus) |
+| 3 | Comprendre les relations entre les dix épreuves (variables) |
+| 4 | Évaluer les performances à partir des dimensions (`Rank`, `Points`) |
+| 5 | Comparer les profils selon les compétitions (`Competition`) |
+| 6 | Mission finale : conclusions et recommandations à la direction sportive |
+
+# Préparation de l'environnement R
+
+```{r install, eval=FALSE}
+# À exécuter une seule fois si les packages ne sont pas installés
+install.packages(c("FactoMineR", "factoextra", "ggplot2",
+                   "dplyr", "corrplot", "knitr"))
+```
+
+```{r packages}
+library(FactoMineR)   # ACP (PCA) et jeu de données decathlon
+library(factoextra)   # Extraction et visualisation des résultats
+library(ggplot2)      # Personnalisation graphique
+library(dplyr)        # Manipulation des tableaux
+library(corrplot)     # Visualisation de la matrice de corrélation
+library(knitr)        # Mise en forme des tableaux (kable)
+```
+
+---
+
+# Atelier 1 : Comprendre les profils de performance des athlètes
+
+**Question métier :** *Peut-on résumer les dix épreuves du décathlon en quelques dimensions principales permettant de mieux comprendre les profils de performance des athlètes ?*
+
+## Exploration des données
+
+```{r data}
+data("decathlon")
+
+# Premières lignes
+head(decathlon)
+
+# Dimensions
+dim(decathlon)
+
+# Noms exacts des colonnes (R est sensible à la casse)
+names(decathlon)
+```
+
+```{r structure}
+# Structure et types des variables
+str(decathlon)
+```
+
+Le tableau contient **`r nrow(decathlon)` athlètes** (noms de lignes) et **`r ncol(decathlon)` variables** :
+
+- colonnes 1 à 10 : les dix épreuves, numériques (`num`) ;
+- colonnes 11 et 12 : `Rank` et `Points`, entières (`int`) ;
+- colonne 13 : `Competition`, facteur à deux modalités (`Decastar`, `OlympicG`).
+
+## Identification des variables actives et supplémentaires
+
+```{r roles}
+roles <- data.frame(
+  Colonne  = 1:13,
+  Variable = names(decathlon),
+  Statut   = c(rep("Active", 10),
+               rep("Quantitative supplémentaire", 2),
+               "Qualitative supplémentaire"),
+  Unite    = c("s", "m", "m", "m", "s", "s", "m", "m", "m", "s",
+               "rang", "points", "facteur"),
+  Sens     = c("plus petit = meilleur", rep("plus grand = meilleur", 3),
+               "plus petit = meilleur", "plus petit = meilleur",
+               rep("plus grand = meilleur", 3), "plus petit = meilleur",
+               "plus petit = meilleur", "plus grand = meilleur",
+               "Decastar / OlympicG")
+)
+kable(roles, caption = "Rôle des 13 variables dans l'ACP")
+```
+
+**Justification :**
+
+- Les **10 épreuves** décrivent directement les capacités physiques des athlètes : elles seules doivent construire les axes.
+- `Points` et `Rank` sont **dérivés** des 10 épreuves. Les mettre en actives reviendrait à compter la même information deux fois et à biaiser les axes. Elles sont donc projetées a posteriori comme **variables quantitatives supplémentaires**.
+- `Competition` est **qualitative** : une ACP classique ne peut pas l'utiliser comme variable active. En variable qualitative supplémentaire, elle permet de calculer le barycentre de chaque compétition sur les axes.
+
+## Statistiques descriptives et écarts d'échelle
+
+```{r summary}
+summary(decathlon)
+```
+
+```{r echelles}
+echelles <- data.frame(
+  Moyenne    = round(sapply(decathlon[, 1:10], mean), 2),
+  Ecart_type = round(sapply(decathlon[, 1:10], sd), 3),
+  Minimum    = sapply(decathlon[, 1:10], min),
+  Maximum    = sapply(decathlon[, 1:10], max)
+)
+kable(echelles[order(-echelles$Ecart_type), ],
+      caption = "Ordres de grandeur des 10 épreuves (triées par écart-type)")
+```
+
+Les écarts d'échelle sont considérables : l'écart-type du `1500m` (`r round(sd(decathlon[["1500m"]]), 2)` s) est environ **`r round(sd(decathlon[["1500m"]]) / sd(decathlon$High.jump))` fois** plus grand que celui du `High.jump` (`r round(sd(decathlon$High.jump), 3)` m).
+
+## Valeurs manquantes
+
+```{r na}
+colSums(is.na(decathlon))
+```
+
+Aucune valeur manquante : le jeu de données est complet et directement exploitable.
+
+## Corrélations entre les 10 épreuves
+
+```{r cor}
+mat_cor <- cor(decathlon[, 1:10])
+kable(round(mat_cor, 2), caption = "Matrice de corrélation des 10 épreuves actives")
+```
+
+```{r corrplot, fig.width=8, fig.height=7}
+corrplot(
+  mat_cor,
+  method = "color",
+  type = "upper",
+  addCoef.col = "black",
+  tl.col = "black",
+  tl.srt = 45,
+  number.cex = 0.75,
+  diag = FALSE
+)
+```
+
+On repère deux blocs nets :
+
+- un **bloc vitesse** : `100m`, `400m`, `110m.hurdle` sont corrélés positivement entre eux (0,52 à 0,58) et négativement avec `Long.jump` (environ -0,5 à -0,6) ;
+- un **bloc lancers** : `Shot.put` et `Discus` (0,62), auxquels s'associe `High.jump` (0,49 avec le poids).
+
+`Pole.vault`, `Javeline` et `1500m` sont faiblement corrélés aux autres épreuves. L'existence de ces redondances confirme que l'ACP est pertinente.
+
+## Justification de l'ACP normée
+
+Les épreuves sont mesurées en **secondes** et en **mètres**, avec des dispersions très différentes. Sans réduction, le `1500m` et le `Javeline` domineraient artificiellement la variance totale. L'option `scale.unit = TRUE` centre et réduit chaque épreuve : chacune entre dans l'analyse avec une variance égale à 1, donc avec le même poids.
+
+## Réalisation de l'ACP
+
+```{r pca}
+res.pca <- PCA(
+  decathlon,
+  scale.unit = TRUE,   # ACP normée
+  quanti.sup = 11:12,  # Rank et Points
+  quali.sup  = 13,     # Competition
+  graph      = FALSE
+)
+res.pca
+```
+
+## Valeurs propres et choix du nombre de composantes
+
+```{r eig}
+eig.val <- get_eigenvalue(res.pca)
+kable(round(eig.val, 2),
+      col.names = c("Valeur propre", "% variance", "% variance cumulée"),
+      caption = "Valeurs propres et variance expliquée")
+```
+
+```{r scree}
+fviz_eig(
+  res.pca,
+  addlabels = TRUE,
+  ylim = c(0, 40),
+  main = "Diagramme des éboulis - Decathlon"
+) +
+  geom_hline(yintercept = 10, linetype = "dashed", color = "red")
+```
+
+La somme des valeurs propres vaut bien `r round(sum(eig.val[, 1]), 0)`, soit le nombre de variables actives.
+
+| Critère | Lecture | Nombre d'axes suggéré |
+|---|---|---|
+| Kaiser ($\lambda > 1$) | $\lambda_4 =$ `r round(eig.val[4, 1], 2)`, $\lambda_5 =$ `r round(eig.val[5, 1], 2)` | 4 |
+| Éboulis | Forte chute entre Dim 1 et Dim 2, pente régulière jusqu'à Dim 4, puis cassure vers Dim 5 | 2 (lecture principale) à 4 |
+| Variance cumulée | 2 axes : `r round(eig.val[2, 3], 1)` %, 3 axes : `r round(eig.val[3, 3], 1)` %, 4 axes : `r round(eig.val[4, 3], 1)` % | 4 pour dépasser 70 % |
+
+**Décision :** on retient **4 composantes** (critère de Kaiser et `r round(eig.val[4, 3], 1)` % de l'information). L'interprétation principale se fait sur le **plan 1-2** (`r round(eig.val[2, 3], 1)` % de la variance), complétée par les axes 3 et 4 pour les épreuves mal représentées sur ce plan (`Pole.vault`, `1500m`, `Javeline`).
+
+## Réponses aux questions de l'atelier 1
+
+1. **Résumer les dix épreuves en deux ou trois dimensions ?** Partiellement. Deux dimensions conservent la moitié de l'information, ce qui suffit à dégager une lecture sportive claire, mais il faut aller jusqu'à 4 dimensions pour représenter correctement la perche, le javelot et le 1500 m.
+2. **Proportion d'information conservée :** `r round(eig.val[2, 3], 2)` % sur 2 composantes et `r round(eig.val[3, 3], 2)` % sur 3 composantes.
+3. **Épreuves qui expliquent la première dimension :** `100m`, `110m.hurdle`, `Long.jump`, `400m`, puis `Shot.put` et `High.jump` (détail à l'atelier 3).
+4. **Sens sportif de l'axe 1 :** axe de **performance globale, porté par la vitesse et l'explosivité** : les athlètes à droite courent vite, sautent loin et lancent bien.
+5. **Sens sportif de l'axe 2 :** axe **puissance de lancer contre endurance** : en haut, les bons lanceurs (poids, disque) qui sont lents au 400 m et au 1500 m ; en bas, des athlètes plus légers, rapides sur le tour de piste et meilleurs sauteurs en longueur.
+
+---
+
+# Atelier 2 : Identifier les profils sportifs similaires
+
+**Question métier :** *Quels athlètes présentent des profils de performance similaires et quels athlètes possèdent des caractéristiques particulières ou atypiques ?*
+
+## Carte factorielle des athlètes
+
+```{r ind-simple}
+fviz_pca_ind(res.pca, repel = TRUE,
+             title = "Carte des athlètes sur le plan (Dim 1, Dim 2)")
+```
+
+```{r ind-cos2}
+fviz_pca_ind(
+  res.pca,
+  col.ind = "cos2",
+  gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+  repel = TRUE,
+  title = "Athlètes colorés selon leur qualité de représentation (cos²)"
+)
+```
+
+## Tableau des coordonnées, contributions et cos²
+
+```{r ind-table}
+ind <- get_pca_ind(res.pca)
+
+tab_ind <- data.frame(
+  Dim1        = round(ind$coord[, 1], 2),
+  Dim2        = round(ind$coord[, 2], 2),
+  Contrib_D1  = round(ind$contrib[, 1], 1),
+  Contrib_D2  = round(ind$contrib[, 2], 1),
+  Cos2_Plan12 = round(ind$cos2[, 1] + ind$cos2[, 2], 2),
+  Points      = decathlon$Points,
+  Competition = decathlon$Competition
+)
+kable(tab_ind[order(-tab_ind$Dim1), ],
+      caption = "Athlètes triés selon leur coordonnée sur Dim 1")
+```
+
+## Contributions et qualité de représentation
+
+```{r ind-contrib1}
+fviz_contrib(res.pca, choice = "ind", axes = 1, top = 15,
+             title = "Contributions des athlètes à Dim 1")
+```
+
+```{r ind-contrib2}
+fviz_contrib(res.pca, choice = "ind", axes = 2, top = 15,
+             title = "Contributions des athlètes à Dim 2")
+```
+
+```{r ind-cos2-bar}
+fviz_cos2(res.pca, choice = "ind", axes = 1:2, top = 15,
+          title = "Les 15 athlètes les mieux représentés sur le plan 1-2")
+```
+
+La contribution moyenne attendue d'un athlète est de $100 / 41 \approx 2,44$ % (ligne rouge pointillée).
+
+- **Axe 1 :** il est surtout construit par **Karpov** (`r round(ind$contrib["Karpov", 1], 1)` %), **Sebrle** (`r round(ind$contrib["Sebrle", 1], 1)` %), **BOURGUIGNON** (`r round(ind$contrib["BOURGUIGNON", 1], 1)` %) et **Clay** (`r round(ind$contrib["Clay", 1], 1)` %), soit les deux extrémités du classement.
+- **Axe 2 :** il dépend fortement de **Casarsa** (`r round(ind$contrib["Casarsa", 2], 1)` %) et de **Drews** (`r round(ind$contrib["Drews", 2], 1)` %), qui exercent un effet de levier important sur l'orientation de cet axe.
+
+## Athlètes proches du centre : moyens ou mal représentés ?
+
+```{r centre}
+centre <- tab_ind %>%
+  mutate(Distance_plan = round(sqrt(Dim1^2 + Dim2^2), 2)) %>%
+  arrange(Distance_plan) %>%
+  head(8)
+kable(centre[, c("Dim1", "Dim2", "Distance_plan", "Cos2_Plan12", "Points")],
+      caption = "Les 8 athlètes les plus proches de l'origine sur le plan 1-2")
+```
+
+Ces athlètes ont tous un **cos² très faible** sur le plan 1-2 (Schoenbeck : `r round(tab_ind["Schoenbeck", "Cos2_Plan12"], 2)`, Barras : `r round(tab_ind["Barras", "Cos2_Plan12"], 2)`). Leur position centrale ne prouve donc pas qu'ils sont « moyens » partout : leur profil s'exprime en grande partie sur les axes 3 et suivants, et le plan 1-2 ne permet pas de les interpréter de façon fiable.
+
+## Réponses aux questions de l'atelier 2
+
+1. **Profils particulièrement similaires (bien représentés) :**
+   - **Karpov, Sebrle et Clay** (Jeux olympiques) : à l'extrême droite de l'axe 1, cos² entre 0,74 et 0,85. Ce sont les trois premiers du classement olympique.
+   - **Lorenzo et NOOL** : coordonnées très proches (environ -2,4 ; -1,6 / -2,0) et cos² de 0,67.
+   - **Korkizoglou, Parkhomenko et YURKOV** : groupe en haut à gauche (Dim 2 proche de 2,1).
+2. **Explication par les données brutes :**
+   - Karpov, Sebrle et Clay courent le 100 m en 10,44 à 10,85 s (moyenne : `r round(mean(decathlon[["100m"]]), 2)` s), sautent plus de 7,80 m en longueur (moyenne : `r round(mean(decathlon$Long.jump), 2)` m) et lancent tous le poids au-delà de 15 m : ils sont au-dessus de la moyenne presque partout.
+   - Lorenzo et NOOL sont plus lents au 100 m et au 110 m haies, lancent peu loin (disque autour de 38 à 40 m), mais sont parmi les plus rapides au 1500 m (263 et 267 s).
+   - Korkizoglou, Parkhomenko et YURKOV lancent bien (poids entre 14,8 et 15,7 m) mais sont lents au 400 m (50,4 à 51,2 s).
+3. **Athlètes qui se distinguent :**
+   - **Casarsa** : athlète le plus isolé (Dim 2 = `r round(ind$coord["Casarsa", 2], 2)`, cos² = `r round(tab_ind["Casarsa", "Cos2_Plan12"], 2)`). Il a le 400 m le plus lent (53,20 s) et un 1500 m très lent (296 s) malgré des lancers corrects.
+   - **Drews** : à l'opposé sur Dim 2 (`r round(ind$coord["Drews", 2], 2)`) : très rapide au 400 m (48,51 s) et au 1500 m (274 s), mais lanceur faible (poids : 13,07 m).
+   - **BOURGUIGNON** : extrémité gauche de l'axe 1, dernier du Décastar en points (7313).
+4. **Un athlète éloigné de l'origine est-il meilleur ?** Non. L'éloignement mesure l'écart au profil moyen, pas la qualité. BOURGUIGNON et Casarsa sont parmi les plus éloignés du centre et pourtant parmi les moins bons en points. C'est le **côté** de l'axe 1 (vers la droite) qui indique la performance.
+5. **Proximité géométrique et niveau global :** deux athlètes proches ont une **structure** de performances similaire (mêmes forces, mêmes faiblesses). Le niveau global se lit seulement sur l'axe 1, qui est corrélé aux points (atelier 4).
+6. **Groupes d'entraînement :** oui, à titre indicatif. On peut distinguer un groupe « complets et rapides » (droite), un groupe « lanceurs peu endurants » (haut), un groupe « coureurs endurants, lanceurs faibles » (bas) et un groupe « à faire progresser » (gauche). Ces groupes doivent être validés athlète par athlète avec le cos², et éventuellement confirmés par une classification (CAH sur les composantes).
+
+---
+
+# Atelier 3 : Comprendre les relations entre les dix épreuves
+
+**Question métier :** *Quelles épreuves du décathlon sont statistiquement associées et quelles dimensions de performance semblent se dégager ?*
+
+## Cercle des corrélations
+
+```{r var-circle}
+fviz_pca_var(
+  res.pca,
+  col.var = "contrib",
+  gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+  repel = TRUE,
+  title = "Cercle des corrélations (couleur = contribution)"
+)
+```
+
+```{r var-table}
+var <- get_pca_var(res.pca)
+
+tab_var <- data.frame(
+  Cor_Dim1     = round(var$cor[, 1], 2),
+  Cor_Dim2     = round(var$cor[, 2], 2),
+  Cor_Dim3     = round(var$cor[, 3], 2),
+  Cor_Dim4     = round(var$cor[, 4], 2),
+  Contrib_Dim1 = round(var$contrib[, 1], 1),
+  Contrib_Dim2 = round(var$contrib[, 2], 1),
+  Cos2_Plan12  = round(var$cos2[, 1] + var$cos2[, 2], 2)
+)
+kable(tab_var, caption = "Corrélations, contributions et cos² des 10 épreuves")
+```
+
+## Contributions des variables
+
+```{r var-contrib1}
+fviz_contrib(res.pca, choice = "var", axes = 1,
+             title = "Contributions des épreuves à Dim 1")
+```
+
+```{r var-contrib2}
+fviz_contrib(res.pca, choice = "var", axes = 2,
+             title = "Contributions des épreuves à Dim 2")
+```
+
+La contribution moyenne attendue est de $100 / 10 = 10$ %.
+
+## Qualité de représentation des variables
+
+```{r var-cos2}
+fviz_cos2(res.pca, choice = "var", axes = 1:2,
+          title = "cos² des épreuves sur le plan 1-2")
+```
+
+`Pole.vault` (cos² = `r round(tab_var["Pole.vault", "Cos2_Plan12"], 2)`), `Javeline` (`r round(tab_var["Javeline", "Cos2_Plan12"], 2)`) et `1500m` (`r round(tab_var["1500m", "Cos2_Plan12"], 2)`) sont mal représentés sur le plan 1-2 : leurs flèches courtes ne doivent pas être interprétées sur ce plan.
+
+## Les épreuves mal représentées sur les axes 3 et 4
+
+```{r var-axes34, fig.width=12, fig.height=5.5}
+p13 <- fviz_pca_var(res.pca, axes = c(1, 3), col.var = "cos2",
+                    gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+                    repel = TRUE, title = "Plan (Dim 1, Dim 3)")
+p34 <- fviz_pca_var(res.pca, axes = c(3, 4), col.var = "cos2",
+                    gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+                    repel = TRUE, title = "Plan (Dim 3, Dim 4)")
+gridExtra::grid.arrange(p13, p34, ncol = 2)
+```
+
+```{r var-contrib34}
+kable(round(var$contrib[, 3:4], 1),
+      col.names = c("Contrib_Dim3", "Contrib_Dim4"),
+      caption = "Contributions des épreuves aux axes 3 et 4")
+```
+
+- **Axe 3** (`r round(eig.val[3, 2], 1)` %) : construit par le `1500m` (`r round(var$contrib["1500m", 3], 1)` %) et le `Pole.vault` (`r round(var$contrib["Pole.vault", 3], 1)` %).
+- **Axe 4** (`r round(eig.val[4, 2], 1)` %) : dominé par le `Javeline` (corrélation de `r round(var$cor["Javeline", 4], 2)`) et à nouveau le `Pole.vault` (`r round(var$cor["Pole.vault", 4], 2)`).
+
+## Réponses aux questions de l'atelier 3
+
+1. **Épreuves corrélées positivement :** `100m`, `110m.hurdle` et `400m` (flèches regroupées à gauche) ; `Shot.put` et `Discus` (flèches regroupées en haut à droite), avec `High.jump` à proximité.
+2. **Relations mathématiquement opposées :** `Long.jump` s'oppose à `100m`, `110m.hurdle` et `400m` sur l'axe 1 (corrélations brutes de -0,51 à -0,60).
+3. **Épreuves indépendantes des deux premiers axes :** `Pole.vault`, `Javeline` et `1500m`. Elles portent une information propre, exprimée sur les axes 3 et 4. Ce sont des épreuves **techniques ou d'endurance** qui ne se déduisent pas des qualités de vitesse ou de force.
+4. **Contributions :**
+   - Dim 1 : `100m` (`r round(var$contrib["100m", 1], 1)` %), `110m.hurdle` (`r round(var$contrib["110m.hurdle", 1], 1)` %), `Long.jump` (`r round(var$contrib["Long.jump", 1], 1)` %), `400m` (`r round(var$contrib["400m", 1], 1)` %), `Shot.put` (`r round(var$contrib["Shot.put", 1], 1)` %), `High.jump` (`r round(var$contrib["High.jump", 1], 1)` %).
+   - Dim 2 : `Discus` (`r round(var$contrib["Discus", 2], 1)` %), `Shot.put` (`r round(var$contrib["Shot.put", 2], 1)` %), `400m` (`r round(var$contrib["400m", 2], 1)` %), `1500m` (`r round(var$contrib["1500m", 2], 1)` %).
+5. **Épreuves chronométrées contre épreuves de distance :** pour une course, un **petit temps** est une bonne performance. La flèche du `100m` pointe donc vers les **mauvais** sprinteurs. L'opposition entre `100m` et `Long.jump` traduit une **synergie sportive positive** : un athlète rapide court en moins de secondes et saute plus loin. Sur l'axe 1, toutes les épreuves vont donc dans le sens « bonne performance à droite ». Sur l'axe 2, au contraire, les lancers (bons en haut) et les temps de 400 m et de 1500 m (mauvais en haut) pointent dans la même direction : les athlètes puissants au lancer tendent à être **moins endurants**.
+6. **Conclusions utiles aux entraîneurs :**
+   - vitesse, haies et saut en longueur progressent ensemble : un travail de vitesse et d'explosivité profite à plusieurs épreuves à la fois ;
+   - le poids, le disque et la hauteur forment un bloc force et puissance ;
+   - il existe un **compromis entre masse musculaire et endurance** (axe 2) qu'il faut gérer dans la préparation ;
+   - la perche, le javelot et le 1500 m sont des épreuves à part, qui demandent un travail **spécifique** : elles ne s'améliorent pas « par entraînement croisé ».
+
+---
+
+# Atelier 4 : Évaluer les performances à partir des dimensions principales
+
+**Question métier :** *Les principales dimensions de performance identifiées par l'ACP sont-elles associées au classement et au total des points des athlètes ?*
+
+## Résultats des variables quantitatives supplémentaires
+
+```{r quanti-sup}
+kable(round(res.pca$quanti.sup$cor[, 1:4], 3),
+      caption = "Corrélations de Rank et Points avec les 4 premières dimensions")
+
+kable(round(res.pca$quanti.sup$cos2[, 1:4], 3),
+      caption = "cos² de Rank et Points sur les 4 premières dimensions")
+```
+
+## Projection sur le cercle des corrélations
+
+```{r quanti-sup-circle}
+fviz_pca_var(res.pca, repel = TRUE,
+             title = "Épreuves actives (bleu) et variables supplémentaires (pointillé)")
+```
+
+## Position sur Dim 1 des mieux et des moins bien classés
+
+```{r classement-dim1}
+classement <- data.frame(
+  Athlete     = rownames(decathlon),
+  Competition = decathlon$Competition,
+  Rank        = decathlon$Rank,
+  Points      = decathlon$Points,
+  Dim1        = round(ind$coord[, 1], 2)
+) %>% arrange(desc(Points))
+
+kable(head(classement, 5), row.names = FALSE,
+      caption = "Les 5 athlètes ayant le plus de points")
+kable(tail(classement, 5), row.names = FALSE,
+      caption = "Les 5 athlètes ayant le moins de points")
+```
+
+```{r points-dim1}
+ggplot(classement, aes(x = Dim1, y = Points, color = Competition)) +
+  geom_point(size = 3) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE,
+              color = "grey40", linetype = "dashed") +
+  labs(title = "Total des points en fonction de la coordonnée sur Dim 1",
+       x = "Coordonnée sur Dim 1", y = "Points") +
+  theme_minimal()
+```
+
+## Réponses aux questions de l'atelier 4
+
+1. **`Points` est-elle associée à un axe principal ?** Oui, très fortement à l'axe 1 : corrélation de **`r round(res.pca$quanti.sup$cor["Points", 1], 3)`** (cos² de `r round(res.pca$quanti.sup$cos2["Points", 1], 2)`). Elle n'est pratiquement pas liée à l'axe 2 (`r round(res.pca$quanti.sup$cor["Points", 2], 3)`).
+2. **`Rank` est-il associé aux dimensions ?** Oui, mais moins fortement : `r round(res.pca$quanti.sup$cor["Rank", 1], 3)` avec Dim 1. Cette liaison plus faible s'explique parce que le rang est calculé **à l'intérieur de chaque compétition** : être 5e au Décastar (13 athlètes) n'a pas la même valeur qu'être 5e aux Jeux olympiques (28 athlètes). `Points` est une mesure absolue, comparable entre les deux compétitions.
+3. **Signe de la corrélation de `Rank` :** un rang numériquement faible (1er, 2e) correspond à un meilleur classement. Comme `Points` est corrélée positivement à Dim 1, `Rank` y est logiquement corrélée **négativement** : les deux flèches pointent en sens opposés. Les deux résultats disent la même chose : les meilleurs athlètes sont à droite de l'axe 1.
+4. **Profils similaires et résultats similaires ?** Pas nécessairement. Le plan 1-2 ne représente que `r round(eig.val[2, 3], 1)` % de l'information : deux athlètes proches peuvent différer sur la perche, le javelot ou le 1500 m (axes 3 et 4), qui rapportent aussi des points. De plus, la proximité sur l'axe 2 n'a aucun lien avec les points. Enfin, `Rank` dépend du niveau des concurrents de la compétition.
+5. **L'axe 1 est-il un indicateur synthétique de performance ?** Oui : avec une corrélation de `r round(res.pca$quanti.sup$cor["Points", 1], 2)`, la coordonnée sur Dim 1 résume presque à elle seule le total des points. L'axe 2, lui, n'est **pas** un indicateur de niveau mais un indicateur de **style** (lanceur peu endurant contre coureur endurant).
+
+---
+
+# Atelier 5 : Comparer les profils selon les compétitions
+
+**Question métier :** *Les profils de performance des athlètes présentent-ils des différences notables selon leur compétition ?*
+
+## Effectifs et moyennes par compétition
+
+```{r effectifs}
+kable(as.data.frame(table(decathlon$Competition)),
+      col.names = c("Compétition", "Effectif"),
+      caption = "Nombre d'athlètes par compétition")
+```
+
+```{r moyennes-comp}
+moy_comp <- decathlon %>%
+  group_by(Competition) %>%
+  summarise(across(c(`100m`, Long.jump, Shot.put, `400m`,
+                     Discus, `1500m`, Points), ~ round(mean(.), 2)))
+kable(moy_comp, caption = "Moyennes de quelques épreuves et des points par compétition")
+```
+
+## Barycentres, cos² et v.test
+
+```{r quali-sup}
+kable(round(res.pca$quali.sup$coord[, 1:3], 3),
+      caption = "Coordonnées des barycentres des compétitions")
+kable(round(res.pca$quali.sup$cos2[, 1:3], 3),
+      caption = "cos² des barycentres")
+kable(round(res.pca$quali.sup$v.test[, 1:3], 3),
+      caption = "v.test des compétitions sur les 3 premières dimensions")
+```
+
+## Carte des athlètes selon la compétition
+
+```{r ind-comp}
+fviz_pca_ind(
+  res.pca,
+  habillage     = 13,
+  addEllipses   = TRUE,
+  ellipse.level = 0.95,
+  palette       = c("#1d4ed8", "#0f766e"),
+  repel         = TRUE,
+  title         = "Carte des athlètes selon la compétition"
+)
+```
+
+## Athlètes présents aux deux compétitions
+
+Dans le jeu de données, les athlètes du Décastar sont écrits en **majuscules** et ceux des Jeux olympiques en minuscules. Plusieurs athlètes figurent donc deux fois.
+
+```{r doublons}
+noms <- rownames(decathlon)
+communs <- intersect(toupper(noms[decathlon$Competition == "Decastar"]),
+                     toupper(noms[decathlon$Competition == "OlympicG"]))
+length(communs)
+communs
+```
+
+```{r doublons-points}
+comp_communs <- data.frame(
+  Athlete  = communs,
+  Decastar = decathlon[match(communs, toupper(noms)), "Points"],
+  OlympicG = decathlon[sapply(communs, function(n)
+    which(toupper(noms) == n & decathlon$Competition == "OlympicG")), "Points"]
+) %>% mutate(Ecart = OlympicG - Decastar)
+kable(comp_communs, row.names = FALSE,
+      caption = "Points des athlètes ayant participé aux deux compétitions")
+```
+
+## Réponses aux questions de l'atelier 5
+
+1. **Répartition similaire ?** Globalement oui : les deux nuages se superposent largement sur le plan 1-2.
+2. **Barycentre décalé ?** Le barycentre des Jeux olympiques est légèrement à droite sur Dim 1 (`r round(res.pca$quali.sup$coord["OlympicG", 1], 2)`) et celui du Décastar légèrement à gauche (`r round(res.pca$quali.sup$coord["Decastar", 1], 2)`). Cela correspond à une moyenne de points un peu plus élevée aux Jeux olympiques (`r round(mean(decathlon$Points[decathlon$Competition == "OlympicG"]))` contre `r round(mean(decathlon$Points[decathlon$Competition == "Decastar"]))`). Sur Dim 2, les barycentres sont presque confondus.
+3. **Séparation ou chevauchement ?** Fort chevauchement des ellipses. Le v.test sur Dim 1 vaut `r round(abs(res.pca$quali.sup$v.test[1, 1]), 2)` en valeur absolue, **inférieur à 2** : la différence n'est pas significative au seuil indicatif de 5 %. Il en va de même sur Dim 2 et Dim 3.
+4. **Limites méthodologiques :**
+   - effectifs déséquilibrés et réduits (13 athlètes au Décastar contre 28 aux Jeux olympiques) ;
+   - **`r length(communs)` athlètes figurent dans les deux compétitions** : les observations ne sont pas indépendantes, et une partie de l'écart reflète la forme du moment (les Jeux olympiques ont eu lieu avant le Décastar, en fin de saison) ;
+   - les conditions de compétition (météo, enjeu, fatigue de fin de saison) ne sont pas mesurées ;
+   - le v.test est un indicateur descriptif, pas un test formel avec un échantillon aléatoire.
+
+Fait marquant : les `r nrow(comp_communs)` athlètes présents aux deux compétitions ont **tous** obtenu plus de points aux Jeux olympiques, avec un écart moyen de `r round(mean(comp_communs$Ecart))` points. L'écart global entre compétitions s'explique donc surtout par le contexte de la compétition, et non par des athlètes de profils différents.
+
+**Conclusion :** les profils sportifs ne diffèrent pas de façon notable entre les deux compétitions. On observe seulement une tendance à de meilleures performances globales aux Jeux olympiques, cohérente avec l'enjeu de la compétition, et visible sur les athlètes présents aux deux événements.
+
+---
+
+# Atelier 6 : Mission finale, conseiller la direction sportive
+
+## Résumé exécutif
+
+L'ACP normée réalisée sur les 10 épreuves de 41 décathloniens montre que les performances s'organisent autour de **quatre dimensions** qui conservent `r round(eig.val[4, 3], 1)` % de l'information :
+
+| Dimension | % variance | Épreuves principales | Lecture sportive |
+|---|---|---|---|
+| Dim 1 | `r round(eig.val[1, 2], 1)` % | 100 m, 110 m haies, longueur, 400 m, poids, hauteur | Performance globale, vitesse et explosivité |
+| Dim 2 | `r round(eig.val[2, 2], 1)` % | Disque, poids, 400 m, 1500 m | Puissance de lancer contre endurance |
+| Dim 3 | `r round(eig.val[3, 2], 1)` % | 1500 m, perche | Endurance et technique de la perche |
+| Dim 4 | `r round(eig.val[4, 2], 1)` % | Javelot, perche | Épreuves techniques spécifiques |
+
+La première dimension est presque identique au total des points (corrélation de `r round(res.pca$quanti.sup$cor["Points", 1], 2)`). Les deux compétitions ne présentent pas de profils significativement différents.
+
+## Démarche méthodologique
+
+1. Vérification de la qualité des données : 41 athlètes, 13 variables, aucune valeur manquante.
+2. Choix des rôles : 10 épreuves actives, `Rank` et `Points` en quantitatives supplémentaires, `Competition` en qualitative supplémentaire.
+3. Standardisation (`scale.unit = TRUE`) à cause des unités et dispersions hétérogènes.
+4. Choix de 4 composantes en croisant Kaiser, éboulis et variance cumulée.
+5. Interprétation des variables (corrélations, contributions, cos²), des individus (coordonnées, contributions, cos²), puis des variables supplémentaires.
+
+## Biplot de synthèse
+
+```{r biplot, fig.width=9, fig.height=7}
+fviz_pca_biplot(
+  res.pca,
+  repel    = TRUE,
+  col.var  = "#1d4ed8",
+  col.ind  = "#475569",
+  title    = "Biplot ACP - Athlètes et épreuves du décathlon"
+)
+```
+
+**Lecture :** les athlètes situés à droite, à l'opposé des flèches `100m`, `110m.hurdle` et `400m` et dans la direction de `Long.jump`, sont les plus rapides et les plus complets (Karpov, Clay, Sebrle). Les athlètes en haut sont du côté des flèches `Discus` et `Shot.put`, mais aussi `400m` et `1500m` : bons lanceurs, mais temps lents sur le tour de piste et le demi-fond (Casarsa, Korkizoglou, Parkhomenko).
+
+## Biplot coloré selon les points
+
+```{r biplot-points, fig.width=9, fig.height=7}
+fviz_pca_biplot(
+  res.pca,
+  repel         = TRUE,
+  col.ind       = decathlon$Points,
+  gradient.cols = c("#FC4E07", "#E7B800", "#00AFBB"),
+  col.var       = "black",
+  legend.title  = "Points",
+  title         = "Biplot coloré selon le total de points"
+)
+```
+
+Le dégradé de couleur suit l'axe 1 de gauche à droite, ce qui confirme visuellement le lien entre cet axe et le total de points.
+
+## Réponses aux questions stratégiques
+
+1. **Dimensions qui structurent les performances :** un axe de performance globale (vitesse et explosivité), un axe de style (puissance contre endurance), puis deux axes liés aux épreuves techniques et d'endurance (perche, 1500 m, javelot).
+2. **Épreuves qui contribuent le plus :** sprint, haies et longueur pour l'axe 1 ; disque, poids, 400 m et 1500 m pour l'axe 2 ; 1500 m et perche pour l'axe 3 ; javelot et perche pour l'axe 4.
+3. **Profils similaires et athlètes qui se distinguent :** Karpov, Sebrle et Clay forment le groupe d'élite ; Lorenzo et NOOL partagent un profil endurant mais peu puissant ; Casarsa (lanceur peu endurant), Drews (endurant, lanceur faible) et BOURGUIGNON (en retrait sur l'axe 1) se distinguent.
+4. **Relations avec les résultats :** très forte pour les points (axe 1), plus modérée pour le rang, qui dépend de la compétition.
+5. **Différences entre compétitions :** pas de différence significative de profil ; légère avance des performances aux Jeux olympiques.
+6. **Décisions possibles :** voir les recommandations ci-dessous.
+
+## Limites de l'étude
+
+- Le plan 1-2 ne restitue que `r round(eig.val[2, 3], 1)` % de l'information : toute conclusion sur un athlète doit être vérifiée avec son cos².
+- Petit échantillon (41 performances, dont plusieurs athlètes comptés deux fois).
+- Données d'une seule saison (2004) et de deux compétitions : la généralisation à d'autres athlètes reste prudente.
+- L'ACP ne mesure que des relations **linéaires** et ne permet pas de conclure à des liens de cause à effet.
+
+## Recommandations à la direction sportive
+
+1. **Prioriser la vitesse et l'explosivité.** L'axe 1, porté par le 100 m, les haies, la longueur et le 400 m, est presque équivalent au total des points. Un travail de vitesse a donc un effet sur plusieurs épreuves à la fois et c'est le levier le plus rentable pour le classement.
+2. **Gérer le compromis entre puissance et endurance.** Les lanceurs les plus puissants perdent des points au 400 m et au 1500 m (Casarsa, Korkizoglou). Pour ce profil, prévoir un bloc d'endurance spécifique sans sacrifier la force.
+3. **Individualiser les plans d'entraînement à partir des profils.** Utiliser la carte factorielle pour former des groupes (complets et rapides, lanceurs peu endurants, coureurs endurants à renforcer en force, athlètes à faire progresser), validés par le cos² de chaque athlète.
+4. **Ne pas négliger la perche, le javelot et le 1500 m.** Ces épreuves sont indépendantes des autres : elles demandent un travail technique dédié et peuvent faire la différence entre deux athlètes de profil proche.
+5. **Utiliser la coordonnée sur Dim 1 comme indicateur de suivi et de détection.** Projeter les nouveaux athlètes sur les axes déjà construits (comme individus supplémentaires) permet de les situer immédiatement par rapport à l'élite.
+
+# Annexe : tableaux de synthèse
+
+```{r annexe-eig}
+kable(round(res.pca$eig, 2),
+      caption = "Valeurs propres et variance expliquée par dimension")
+```
+
+```{r annexe-var}
+tab_var_synth <- data.frame(
+  Coord_Dim1   = round(var$coord[, 1], 2),
+  Coord_Dim2   = round(var$coord[, 2], 2),
+  Contrib_Dim1 = round(var$contrib[, 1], 2),
+  Contrib_Dim2 = round(var$contrib[, 2], 2),
+  Cos2_Plan12  = round(var$cos2[, 1] + var$cos2[, 2], 2)
+)
+kable(tab_var_synth, caption = "Synthèse des variables actives sur le plan (Dim 1, Dim 2)")
+```
+
+```{r annexe-ind}
+kable(head(tab_ind[, c("Dim1", "Dim2", "Contrib_D1", "Cos2_Plan12")], 10),
+      caption = "Extrait des coordonnées et cos² des athlètes")
+```
+
+```{r session, echo=FALSE, eval=FALSE}
+sessionInfo()
+```
