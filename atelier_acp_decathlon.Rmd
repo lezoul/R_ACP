@@ -2,7 +2,7 @@
 title: "Atelier pratique : Analyse en composantes principales (ACP) avec R"
 subtitle: "Jeu de données decathlon (FactoMineR) : profils de performance de 41 décathloniens"
 author: "Yacine Lezoul"
-date: "`r format(Sys.Date(), '%d %B %Y')`"
+date: "27 novembre 2026"
 output:
   html_document:
     toc: true
@@ -100,23 +100,21 @@ Le tableau contient **`r nrow(decathlon)` athlètes** (noms de lignes) et **`r n
 
 ## Identification des variables actives et supplémentaires
 
-```{r roles}
-roles <- data.frame(
-  Colonne  = 1:13,
-  Variable = names(decathlon),
-  Statut   = c(rep("Active", 10),
-               rep("Quantitative supplémentaire", 2),
-               "Qualitative supplémentaire"),
-  Unite    = c("s", "m", "m", "m", "s", "s", "m", "m", "m", "s",
-               "rang", "points", "facteur"),
-  Sens     = c("plus petit = meilleur", rep("plus grand = meilleur", 3),
-               "plus petit = meilleur", "plus petit = meilleur",
-               rep("plus grand = meilleur", 3), "plus petit = meilleur",
-               "plus petit = meilleur", "plus grand = meilleur",
-               "Decastar / OlympicG")
-)
-kable(roles, caption = "Rôle des 13 variables dans l'ACP")
-```
+| Colonne | Variable | Statut dans l'ACP | Unité | Sens de la performance |
+|---|---|---|---|---|
+| 1 | `100m` | Active | secondes | plus petit = meilleur |
+| 2 | `Long.jump` | Active | mètres | plus grand = meilleur |
+| 3 | `Shot.put` | Active | mètres | plus grand = meilleur |
+| 4 | `High.jump` | Active | mètres | plus grand = meilleur |
+| 5 | `400m` | Active | secondes | plus petit = meilleur |
+| 6 | `110m.hurdle` | Active | secondes | plus petit = meilleur |
+| 7 | `Discus` | Active | mètres | plus grand = meilleur |
+| 8 | `Pole.vault` | Active | mètres | plus grand = meilleur |
+| 9 | `Javeline` | Active | mètres | plus grand = meilleur |
+| 10 | `1500m` | Active | secondes | plus petit = meilleur |
+| 11 | `Rank` | Quantitative supplémentaire | rang | plus petit = meilleur |
+| 12 | `Points` | Quantitative supplémentaire | points | plus grand = meilleur |
+| 13 | `Competition` | Qualitative supplémentaire | facteur | Decastar / OlympicG |
 
 **Justification :**
 
@@ -131,17 +129,28 @@ summary(decathlon)
 ```
 
 ```{r echelles}
+# Tableau vide : une ligne par épreuve active
 echelles <- data.frame(
-  Moyenne    = round(sapply(decathlon[, 1:10], mean), 2),
-  Ecart_type = round(sapply(decathlon[, 1:10], sd), 3),
-  Minimum    = sapply(decathlon[, 1:10], min),
-  Maximum    = sapply(decathlon[, 1:10], max)
+  Epreuve    = names(decathlon)[1:10],
+  Moyenne    = NA,
+  Ecart_type = NA,
+  Minimum    = NA,
+  Maximum    = NA
 )
-kable(echelles[order(-echelles$Ecart_type), ],
+
+# Boucle sur les 10 épreuves pour remplir le tableau
+for (i in 1:10) {
+  echelles$Moyenne[i]    <- round(mean(decathlon[, i]), 2)
+  echelles$Ecart_type[i] <- round(sd(decathlon[, i]), 3)
+  echelles$Minimum[i]    <- min(decathlon[, i])
+  echelles$Maximum[i]    <- max(decathlon[, i])
+}
+
+kable(arrange(echelles, desc(Ecart_type)),
       caption = "Ordres de grandeur des 10 épreuves (triées par écart-type)")
 ```
 
-Les écarts d'échelle sont considérables : l'écart-type du `1500m` (`r round(sd(decathlon[["1500m"]]), 2)` s) est environ **`r round(sd(decathlon[["1500m"]]) / sd(decathlon$High.jump))` fois** plus grand que celui du `High.jump` (`r round(sd(decathlon$High.jump), 3)` m).
+Les écarts d'échelle sont considérables : l'écart-type du `1500m` (`r round(sd(decathlon[, "1500m"]), 2)` s) est environ **`r round(sd(decathlon[, "1500m"]) / sd(decathlon$High.jump))` fois** plus grand que celui du `High.jump` (`r round(sd(decathlon$High.jump), 3)` m).
 
 ## Valeurs manquantes
 
@@ -210,8 +219,7 @@ fviz_eig(
   addlabels = TRUE,
   ylim = c(0, 40),
   main = "Diagramme des éboulis - Decathlon"
-) +
-  geom_hline(yintercept = 10, linetype = "dashed", color = "red")
+)
 ```
 
 La somme des valeurs propres vaut bien `r round(sum(eig.val[, 1]), 0)`, soit le nombre de variables actives.
@@ -261,6 +269,7 @@ fviz_pca_ind(
 ind <- get_pca_ind(res.pca)
 
 tab_ind <- data.frame(
+  Athlete     = rownames(decathlon),
   Dim1        = round(ind$coord[, 1], 2),
   Dim2        = round(ind$coord[, 2], 2),
   Contrib_D1  = round(ind$contrib[, 1], 1),
@@ -269,7 +278,7 @@ tab_ind <- data.frame(
   Points      = decathlon$Points,
   Competition = decathlon$Competition
 )
-kable(tab_ind[order(-tab_ind$Dim1), ],
+kable(arrange(tab_ind, desc(Dim1)), row.names = FALSE,
       caption = "Athlètes triés selon leur coordonnée sur Dim 1")
 ```
 
@@ -298,12 +307,13 @@ La contribution moyenne attendue d'un athlète est de $100 / 41 \approx 2,44$ % 
 ## Athlètes proches du centre : moyens ou mal représentés ?
 
 ```{r centre}
-centre <- tab_ind %>%
-  mutate(Distance_plan = round(sqrt(Dim1^2 + Dim2^2), 2)) %>%
-  arrange(Distance_plan) %>%
-  head(8)
-kable(centre[, c("Dim1", "Dim2", "Distance_plan", "Cos2_Plan12", "Points")],
-      caption = "Les 8 athlètes les plus proches de l'origine sur le plan 1-2")
+# Distance de chaque athlète à l'origine sur le plan 1-2
+tab_ind$Distance_plan <- round(sqrt(tab_ind$Dim1^2 + tab_ind$Dim2^2), 2)
+
+# Les 8 athlètes les plus proches de l'origine
+centre <- head(arrange(tab_ind, Distance_plan), 8)
+kable(centre[, c("Athlete", "Dim1", "Dim2", "Distance_plan", "Cos2_Plan12", "Points")],
+      row.names = FALSE, caption = "Les 8 athlètes les plus proches de l'origine sur le plan 1-2")
 ```
 
 Ces athlètes ont tous un **cos² très faible** sur le plan 1-2 (Schoenbeck : `r round(tab_ind["Schoenbeck", "Cos2_Plan12"], 2)`, Barras : `r round(tab_ind["Barras", "Cos2_Plan12"], 2)`). Leur position centrale ne prouve donc pas qu'ils sont « moyens » partout : leur profil s'exprime en grande partie sur les axes 3 et suivants, et le plan 1-2 ne permet pas de les interpréter de façon fiable.
@@ -315,7 +325,7 @@ Ces athlètes ont tous un **cos² très faible** sur le plan 1-2 (Schoenbeck : `
    - **Lorenzo et NOOL** : coordonnées très proches (environ -2,4 ; -1,6 / -2,0) et cos² de 0,67.
    - **Korkizoglou, Parkhomenko et YURKOV** : groupe en haut à gauche (Dim 2 proche de 2,1).
 2. **Explication par les données brutes :**
-   - Karpov, Sebrle et Clay courent le 100 m en 10,44 à 10,85 s (moyenne : `r round(mean(decathlon[["100m"]]), 2)` s), sautent plus de 7,80 m en longueur (moyenne : `r round(mean(decathlon$Long.jump), 2)` m) et lancent tous le poids au-delà de 15 m : ils sont au-dessus de la moyenne presque partout.
+   - Karpov, Sebrle et Clay courent le 100 m en 10,44 à 10,85 s (moyenne : `r round(mean(decathlon[, "100m"]), 2)` s), sautent plus de 7,80 m en longueur (moyenne : `r round(mean(decathlon$Long.jump), 2)` m) et lancent tous le poids au-delà de 15 m : ils sont au-dessus de la moyenne presque partout.
    - Lorenzo et NOOL sont plus lents au 100 m et au 110 m haies, lancent peu loin (disque autour de 38 à 40 m), mais sont parmi les plus rapides au 1500 m (263 et 267 s).
    - Korkizoglou, Parkhomenko et YURKOV lancent bien (poids entre 14,8 et 15,7 m) mais sont lents au 400 m (50,4 à 51,2 s).
 3. **Athlètes qui se distinguent :**
@@ -384,14 +394,16 @@ fviz_cos2(res.pca, choice = "var", axes = 1:2,
 
 ## Les épreuves mal représentées sur les axes 3 et 4
 
-```{r var-axes34, fig.width=12, fig.height=5.5}
-p13 <- fviz_pca_var(res.pca, axes = c(1, 3), col.var = "cos2",
-                    gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
-                    repel = TRUE, title = "Plan (Dim 1, Dim 3)")
-p34 <- fviz_pca_var(res.pca, axes = c(3, 4), col.var = "cos2",
-                    gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
-                    repel = TRUE, title = "Plan (Dim 3, Dim 4)")
-gridExtra::grid.arrange(p13, p34, ncol = 2)
+```{r var-axes13}
+fviz_pca_var(res.pca, axes = c(1, 3), col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repel = TRUE, title = "Cercle des corrélations, plan (Dim 1, Dim 3)")
+```
+
+```{r var-axes34}
+fviz_pca_var(res.pca, axes = c(3, 4), col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repel = TRUE, title = "Cercle des corrélations, plan (Dim 3, Dim 4)")
 ```
 
 ```{r var-contrib34}
@@ -450,19 +462,18 @@ classement <- data.frame(
   Rank        = decathlon$Rank,
   Points      = decathlon$Points,
   Dim1        = round(ind$coord[, 1], 2)
-) %>% arrange(desc(Points))
+)
+classement <- arrange(classement, desc(Points))
 
 kable(head(classement, 5), row.names = FALSE,
       caption = "Les 5 athlètes ayant le plus de points")
-kable(tail(classement, 5), row.names = FALSE,
+kable(head(arrange(classement, Points), 5), row.names = FALSE,
       caption = "Les 5 athlètes ayant le moins de points")
 ```
 
 ```{r points-dim1}
 ggplot(classement, aes(x = Dim1, y = Points, color = Competition)) +
   geom_point(size = 3) +
-  geom_smooth(aes(group = 1), method = "lm", se = FALSE,
-              color = "grey40", linetype = "dashed") +
   labs(title = "Total des points en fonction de la coordonnée sur Dim 1",
        x = "Coordonnée sur Dim 1", y = "Points") +
   theme_minimal()
@@ -491,11 +502,14 @@ kable(as.data.frame(table(decathlon$Competition)),
 ```
 
 ```{r moyennes-comp}
-moy_comp <- decathlon %>%
-  group_by(Competition) %>%
-  summarise(across(c(`100m`, Long.jump, Shot.put, `400m`,
-                     Discus, `1500m`, Points), ~ round(mean(.), 2)))
-kable(moy_comp, caption = "Moyennes de quelques épreuves et des points par compétition")
+kable(aggregate(Points ~ Competition, data = decathlon, FUN = mean),
+      digits = 0, caption = "Moyenne des points par compétition")
+
+kable(aggregate(Long.jump ~ Competition, data = decathlon, FUN = mean),
+      digits = 2, caption = "Moyenne au saut en longueur (m) par compétition")
+
+kable(aggregate(Discus ~ Competition, data = decathlon, FUN = mean),
+      digits = 2, caption = "Moyenne au lancer du disque (m) par compétition")
 ```
 
 ## Barycentres, cos² et v.test
@@ -528,20 +542,25 @@ fviz_pca_ind(
 Dans le jeu de données, les athlètes du Décastar sont écrits en **majuscules** et ceux des Jeux olympiques en minuscules. Plusieurs athlètes figurent donc deux fois.
 
 ```{r doublons}
-noms <- rownames(decathlon)
-communs <- intersect(toupper(noms[decathlon$Competition == "Decastar"]),
-                     toupper(noms[decathlon$Competition == "OlympicG"]))
-length(communs)
-communs
+# Noms des lignes du tableau
+rownames(decathlon)
 ```
 
+En comparant les noms des lignes, on repère 9 athlètes présents dans les deux compétitions.
+
 ```{r doublons-points}
+noms_decastar <- c("SEBRLE", "CLAY", "KARPOV", "BERNARD", "WARNERS",
+                   "ZSIVOCZKY", "HERNU", "BARRAS", "NOOL")
+noms_jo       <- c("Sebrle", "Clay", "Karpov", "Bernard", "Warners",
+                   "Zsivoczky", "Hernu", "Barras", "Nool")
+
 comp_communs <- data.frame(
-  Athlete  = communs,
-  Decastar = decathlon[match(communs, toupper(noms)), "Points"],
-  OlympicG = decathlon[sapply(communs, function(n)
-    which(toupper(noms) == n & decathlon$Competition == "OlympicG")), "Points"]
-) %>% mutate(Ecart = OlympicG - Decastar)
+  Athlete  = noms_jo,
+  Decastar = decathlon[noms_decastar, "Points"],
+  OlympicG = decathlon[noms_jo, "Points"]
+)
+comp_communs$Ecart <- comp_communs$OlympicG - comp_communs$Decastar
+
 kable(comp_communs, row.names = FALSE,
       caption = "Points des athlètes ayant participé aux deux compétitions")
 ```
@@ -553,7 +572,7 @@ kable(comp_communs, row.names = FALSE,
 3. **Séparation ou chevauchement ?** Fort chevauchement des ellipses. Le v.test sur Dim 1 vaut `r round(abs(res.pca$quali.sup$v.test[1, 1]), 2)` en valeur absolue, **inférieur à 2** : la différence n'est pas significative au seuil indicatif de 5 %. Il en va de même sur Dim 2 et Dim 3.
 4. **Limites méthodologiques :**
    - effectifs déséquilibrés et réduits (13 athlètes au Décastar contre 28 aux Jeux olympiques) ;
-   - **`r length(communs)` athlètes figurent dans les deux compétitions** : les observations ne sont pas indépendantes, et une partie de l'écart reflète la forme du moment (les Jeux olympiques ont eu lieu avant le Décastar, en fin de saison) ;
+   - **`r nrow(comp_communs)` athlètes figurent dans les deux compétitions** : les observations ne sont pas indépendantes, et une partie de l'écart reflète la forme du moment (les Jeux olympiques ont eu lieu avant le Décastar, en fin de saison) ;
    - les conditions de compétition (météo, enjeu, fatigue de fin de saison) ne sont pas mesurées ;
    - le v.test est un indicateur descriptif, pas un test formel avec un échantillon aléatoire.
 
@@ -661,8 +680,4 @@ kable(tab_var_synth, caption = "Synthèse des variables actives sur le plan (Dim
 ```{r annexe-ind}
 kable(head(tab_ind[, c("Dim1", "Dim2", "Contrib_D1", "Cos2_Plan12")], 10),
       caption = "Extrait des coordonnées et cos² des athlètes")
-```
-
-```{r session, echo=FALSE, eval=FALSE}
-sessionInfo()
 ```
