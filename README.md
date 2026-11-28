@@ -4,7 +4,7 @@ ACP normée sur les performances de 41 décathloniens (Décastar et Jeux olympiq
 
 ## Rapport
 
-- Rapport HTML en ligne : https://lezoul.github.io/acp-decathlon-r/
+- Rapport HTML en ligne : [Atelier pratique : Analyse en composantes principales (ACP) avec R](https://lezoul.github.io/R_ACP/)
 - Code source R Markdown : `atelier_acp_decathlon.Rmd`
 
 ## Contenu de l'analyse
